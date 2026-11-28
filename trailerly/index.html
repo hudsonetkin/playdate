@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trailerly">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Trailerly</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,15 +15,17 @@
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:#000;color:#fff;font-family:Inter,system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;touch-action:pan-y}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-#feed{position:fixed;inset:0;overflow-y:scroll;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#vis{position:fixed;inset:0;z-index:0;overflow:hidden}#track{will-change:transform}
+.pane{position:relative;height:100vh;height:100dvh;overflow:hidden;contain:strict}
+#pl{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .25s;will-change:transform}#pl.show{opacity:1}
+#pl iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#feed{position:fixed;inset:0;z-index:2;overflow-y:scroll;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 #feed::-webkit-scrollbar{display:none}
-.slide{position:relative;height:100vh;height:100dvh;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;background:#000;contain:strict}
+.slide{position:relative;height:100vh;height:100dvh;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;contain:strict}
 .bg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(38px) brightness(.45) saturate(1.4);transform:scale(1.15)}
-.stage{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);aspect-ratio:16/9;max-height:100%;margin:auto;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
-.slide.fill .stage{top:0;bottom:0;transform:none;height:100%;width:auto;left:50%;translate:-50% 0;aspect-ratio:16/9}
-.stage img,.stage iframe,.stage>div{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
-.stage img{transition:opacity .4s}
-.slide.playing .stage img{opacity:0}
+.stage{position:absolute;left:50%;top:50%;width:min(100vw,177.78dvh);aspect-ratio:16/9;transform:translate(-50%,-50%);transition:width .45s cubic-bezier(.2,.8,.2,1)}
+body.fill .stage{width:max(100vw,177.78dvh)}
+.stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .tap{position:absolute;inset:0;z-index:2}
 .shade{position:absolute;inset:auto 0 0 0;height:45%;background:linear-gradient(transparent,rgba(0,0,0,.75));pointer-events:none;z-index:3}
 .shade.top{inset:0 0 auto 0;height:18%;background:linear-gradient(rgba(0,0,0,.5),transparent)}
@@ -73,7 +76,6 @@ header button.on::after{content:"";position:absolute;left:30%;right:30%;bottom:0
 .empty{opacity:.55;font-size:14px;padding:26px 0;text-align:center}
 .reset{margin-top:18px;font-size:13px;opacity:.6;text-decoration:underline}
 .warn{position:fixed;inset:auto 12px calc(90px + var(--safe-b)) 12px;z-index:80;background:#2b1a00;border:1px solid #a16207;color:#fde68a;padding:12px 14px;border-radius:12px;font-size:13.5px;line-height:1.4}
-@media(min-width:700px){.slide .stage{max-width:min(100%,177.78dvh)}#feed{scroll-snap-type:y mandatory}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
@@ -85,6 +87,8 @@ header button.on::after{content:"";position:absolute;left:30%;right:30%;bottom:0
   <button id="tabSaved">Saved</button>
 </header>
 <div id="mute"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>Tap to unmute</div>
+<div id="vis"><div id="track"></div></div>
+<div id="pl"><div class="stage"><div id="yt"></div></div></div>
 <div id="feed"></div>
 <div id="sheet"><div class="sheet-bg"></div><div class="sheet"><div class="grab"></div><div id="sheetBody"></div></div></div>
 
@@ -131,8 +135,9 @@ const nice=s=>LABEL[s]||s[0].toUpperCase()+s.slice(1);
 
 // ---------- persistent state ----------
 const store={get(k,d){try{return JSON.parse(localStorage.getItem("trailerly:"+k))??d}catch{return d}},set(k,v){try{localStorage.setItem("trailerly:"+k,JSON.stringify(v))}catch{}}};
+let muted=true;
 let W=store.get("w",{}), liked=new Set(store.get("liked",[])), saved=store.get("saved",[]), hidden=new Set(store.get("hidden",[])), plays=store.get("plays",0);
-const recent=[]; let muted=true, broken=new Set();
+const recent=[]; const broken=new Set();
 const persist=()=>{store.set("w",W);store.set("liked",[...liked]);store.set("saved",saved);store.set("hidden",[...hidden]);store.set("plays",plays)};
 
 // ---------- taste engine ----------
@@ -176,17 +181,14 @@ const I={
 const thumb=id=>`https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-// ---------- feed ----------
-const feed=document.getElementById("feed");
-const slides=[]; // {el,m,player,ready,start,watched}
-let cur=-1;
+// ---------- feed: native scroller on top (UI + gestures), visuals mirrored underneath ----------
+const feed=document.getElementById("feed"),track=document.getElementById("track"),pl=document.getElementById("pl");
+const slides=[]; let cur=-1;
+let fill=store.get("fill",false); document.body.classList.toggle("fill",fill);
 function addSlide(forced,at){
   const {m,why}=forced||pick();
-  const el=document.createElement("section");
-  el.className="slide";
-  el.innerHTML=`<div class="bg" style="background-image:url(${thumb(m.id)})"></div>
-   <div class="stage"><img src="${thumb(m.id)}" alt="" decoding="async"><div class="ph"></div></div>
-   <div class="shade top"></div><div class="shade"></div>
+  const el=document.createElement("section"); el.className="slide";
+  el.innerHTML=`<div class="shade top"></div><div class="shade"></div>
    <div class="tap"></div>${I.play}
    <div class="meta"><h2>${esc(m.title)} <span>· ${m.year}</span></h2><p>${esc(m.line)}</p>
     <span class="why">✦ ${esc(why)}</span>
@@ -198,11 +200,13 @@ function addSlide(forced,at){
     <button class="rbtn" data-a="fill">${I.fill}<span>Fill</span></button>
     <div class="disc" style="background-image:url(${thumb(m.id)})"></div>
    </div><div class="prog"><i></i></div>`;
-  const s={el,m,player:null,ready:false,watched:0,enter:0};
+  const pane=document.createElement("div"); pane.className="pane";
+  pane.innerHTML=`<div class="bg" style="background-image:url(${thumb(m.id)})"></div><div class="stage"><img src="${thumb(m.id)}" alt="" decoding="async"></div>`;
+  const s={el,pane,m,enter:0};
   el._s=s;
-  if(at!=null&&slides[at]){feed.insertBefore(el,slides[at].el);slides.splice(at,0,s)}else{slides.push(s);feed.appendChild(el)}
-  io.observe(el);
-  wire(s);
+  if(at!=null&&slides[at]){feed.insertBefore(el,slides[at].el);track.insertBefore(pane,slides[at].pane);slides.splice(at,0,s)}
+  else{slides.push(s);feed.appendChild(el);track.appendChild(pane)}
+  io.observe(el); wire(s); sync();
 }
 function wire(s){
   const el=s.el;
@@ -212,7 +216,8 @@ function wire(s){
     const now=performance.now();
     if(now-lastTap<280){clearTimeout(tapTimer);burst(e.clientX,e.clientY);if(!liked.has(s.m.id))act(s,"like",el.querySelector(".like"));lastTap=0;return}
     lastTap=now;
-    tapTimer=setTimeout(()=>{ if(muted){setMuted(false)} else togglePause(s) },280);
+    if(muted){setMuted(false);return} // unmute right inside the gesture
+    tapTimer=setTimeout(togglePause,280);
   });
 }
 function act(s,a,btn){
@@ -228,55 +233,63 @@ function act(s,a,btn){
   }else if(a==="nope"){
     hidden.add(id); learn(s.m,-3); haptic([8,40,8]); toast("Got it — fewer like this");
     s.judged=true; setTimeout(()=>go(1),350);
-  }else if(a==="fill"){ s.el.classList.toggle("fill") }
+  }else if(a==="fill"){ fill=!fill; document.body.classList.toggle("fill",fill); store.set("fill",fill) }
   persist();
 }
+// keep the mirrored visuals + the one video player glued to the finger
+function sync(){
+  const y=feed.scrollTop;
+  track.style.transform=`translate3d(0,${-y}px,0)`;
+  const s=slides[cur]; if(s)pl.style.transform=`translate3d(0,${s.el.offsetTop-y}px,0)`;
+}
+feed.addEventListener("scroll",sync,{passive:true});
+addEventListener("resize",sync);
 
-// ---------- YouTube players (only current ±1 are alive) ----------
-let ytReady=false; const ytQueue=[];
-window.onYouTubeIframeAPIReady=()=>{ytReady=true;ytQueue.splice(0).forEach(f=>f())};
+// ---------- ONE shared YouTube player, reused for every trailer ----------
+// (reusing one player is what lets every trailer autoplay — with sound once you've tapped once)
+let P=null,pReady=false,pId=null,userPaused=false,kick;
+window.onYouTubeIframeAPIReady=()=>{
+  P=new YT.Player("yt",{host:"https://www.youtube-nocookie.com",
+    playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,mute:1,origin:location.origin},
+    events:{
+      onReady:()=>{pReady=true;P.mute();if(cur>=0)load(slides[cur])},
+      onStateChange:e=>{
+        const s=slides[cur]; if(!s)return;
+        if(e.data===1){
+          let vid=pId; try{vid=P.getVideoData().video_id}catch{}
+          if(vid===pId){pl.classList.add("show");s.el.classList.add("playing");s.el.classList.remove("paused")}
+        }
+        if(e.data===0){s.finished=true;P.seekTo(0);P.playVideo()}
+        if(e.data===2&&!userPaused&&!document.hidden&&!sheet.classList.contains("open")){ // browser blocked sound → keep playing muted
+          if(!muted)setMuted(true); P.playVideo();
+        }
+      },
+      onError:()=>{broken.add(pId);toast("Trailer unavailable — skipping");setTimeout(()=>go(1),600)}
+    }});
+};
 const tag=document.createElement("script");tag.src="https://www.youtube.com/iframe_api";document.head.appendChild(tag);
-function mount(s){
-  if(s.player)return;
-  const go=()=>{
-    const ph=document.createElement("div"); s.el.querySelector(".ph").replaceWith(ph);
-    s.player=new YT.Player(ph,{videoId:s.m.id,host:"https://www.youtube-nocookie.com",
-      playerVars:{autoplay:0,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,mute:1,origin:location.origin},
-      events:{
-        onReady:()=>{s.ready=true; if(slides[cur]===s)play(s); else s.player.mute()},
-        onStateChange:e=>{
-          if(e.data===YT.PlayerState.PLAYING){s.el.classList.add("playing");s.el.classList.remove("paused")}
-          if(e.data===YT.PlayerState.ENDED){s.finished=true; if(slides[cur]===s){s.player.seekTo(0);s.player.playVideo()}}
-        },
-        onError:()=>{broken.add(s.m.id); if(slides[cur]===s){toast("Trailer unavailable — skipping");setTimeout(()=>go2(s),700)}}
-      }});
-  };
-  ytReady?go():ytQueue.push(go);
+function load(s){
+  pId=s.m.id; userPaused=false; pl.classList.remove("show");
+  muted?P.mute():(P.unMute(),P.setVolume(100));
+  P.loadVideoById({videoId:s.m.id,startSeconds:0});
+  clearTimeout(kick);
+  kick=setTimeout(()=>{ // safety net: if it hasn't started, force muted playback
+    if(slides[cur]!==s||userPaused)return;
+    const st=P.getPlayerState(); if(st!==1&&st!==3){if(!muted)setMuted(true);P.mute();P.playVideo()}
+  },1800);
 }
-const go2=s=>{if(slides[cur]===s)go(1)};
-function unmount(s){
-  if(!s.player)return;
-  try{s.player.destroy()}catch{}
-  s.player=null;s.ready=false;s.el.classList.remove("playing","paused");
-  const ph=document.createElement("div");ph.className="ph";
-  const st=s.el.querySelector(".stage"); st.querySelectorAll("iframe,div").forEach(n=>n.remove()); st.appendChild(ph);
-}
-function play(s){
-  if(!s.ready)return;
-  muted?s.player.mute():(s.player.unMute(),s.player.setVolume(100));
-  s.player.playVideo();
-}
-function togglePause(s){
-  if(!s.ready)return;
-  const st=s.player.getPlayerState();
-  if(st===1){s.player.pauseVideo();s.el.classList.add("paused")}else{s.player.playVideo();s.el.classList.remove("paused")}
+function play(){ if(pReady&&!userPaused)P.playVideo() }
+function togglePause(){
+  if(!pReady)return; const s=slides[cur];
+  if(P.getPlayerState()===1){userPaused=true;P.pauseVideo();s.el.classList.add("paused")}
+  else{userPaused=false;P.playVideo();s.el.classList.remove("paused")}
 }
 
 // ---------- activation & implicit feedback ----------
 function judge(s){
   if(!s||s.judged)return; s.judged=true;
   const dwell=(performance.now()-s.enter)/1000;
-  let frac=0; try{frac=s.player.getCurrentTime()/s.player.getDuration()}catch{}
+  let frac=0; try{frac=P.getCurrentTime()/P.getDuration()}catch{}
   if(!isFinite(frac))frac=0;
   let sig;
   if(dwell<2.5) sig=-1.1;                 // swiped right past it
@@ -285,22 +298,21 @@ function judge(s){
   learn(s.m,sig); plays++; persist();
 }
 function activate(i){
-  if(i===cur)return;
-  const prev=slides[cur]; if(prev){judge(prev);try{prev.player?.pauseVideo()}catch{}}
+  if(i===cur||i<0)return;
+  const prev=slides[cur]; if(prev){judge(prev);prev.el.classList.remove("playing","paused")}
   cur=i; const s=slides[i]; s.enter=performance.now(); s.judged=false; s.finished=false;
-  slides.forEach((x,j)=>{Math.abs(j-i)<=1?mount(x):unmount(x)});
-  play(s);
+  sync(); if(pReady)load(s);
   while(slides.length-i<4)addSlide();
 }
-const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting&&e.intersectionRatio>.6)activate(slides.indexOf(e.target._s))},{root:feed,threshold:[.6]});
+const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting&&e.intersectionRatio>=.6)activate(slides.indexOf(e.target._s))},{root:feed,threshold:[.6]});
 function go(d){const t=slides[Math.max(0,cur+d)];t&&t.el.scrollIntoView({behavior:"smooth"})}
 
-// progress bars
-setInterval(()=>{const s=slides[cur];if(!s?.ready)return;try{const p=s.player.getCurrentTime()/s.player.getDuration();s.el.querySelector(".prog i").style.width=(p*100||0)+"%"}catch{}},200);
+// progress bar
+setInterval(()=>{const s=slides[cur];if(!pReady||!s)return;try{const p=P.getCurrentTime()/P.getDuration();s.el.querySelector(".prog i").style.width=(p*100||0)+"%"}catch{}},200);
 
 // ---------- sound ----------
 const soundBtn=document.getElementById("sound"),muteHint=document.getElementById("mute");
-function setMuted(v){muted=v;soundBtn.innerHTML=v?I.off:I.on;muteHint.classList.toggle("hide",!v);const s=slides[cur];if(s?.ready){v?s.player.mute():(s.player.unMute(),s.player.setVolume(100))}}
+function setMuted(v){muted=v;soundBtn.innerHTML=v?I.off:I.on;muteHint.classList.toggle("hide",!v);if(pReady){v?P.mute():(P.unMute(),P.setVolume(100));if(!v&&P.getPlayerState()!==1&&!userPaused)P.playVideo()}}
 soundBtn.onclick=e=>{e.stopPropagation();setMuted(!muted)};
 muteHint.onclick=()=>setMuted(false);
 setMuted(true);
@@ -319,8 +331,8 @@ function haptic(p){try{navigator.vibrate?.(p)}catch{}}
 const sheet=document.getElementById("sheet"),body=document.getElementById("sheetBody");
 const tabs={fy:document.getElementById("tabFy"),taste:document.getElementById("tabTaste"),saved:document.getElementById("tabSaved")};
 function setTab(t){Object.entries(tabs).forEach(([k,b])=>b.classList.toggle("on",k===t))}
-function openSheet(html,t){body.innerHTML=html;sheet.classList.add("open");setTab(t);try{slides[cur]?.player?.pauseVideo()}catch{}}
-function closeSheet(){sheet.classList.remove("open");setTab("fy");const s=slides[cur];if(s&&!s.el.classList.contains("paused"))play(s)}
+function openSheet(html,t){body.innerHTML=html;sheet.classList.add("open");setTab(t);try{P?.pauseVideo()}catch{}}
+function closeSheet(){sheet.classList.remove("open");setTab("fy");play()}
 sheet.querySelector(".sheet-bg").onclick=closeSheet;
 let sy=0;sheet.querySelector(".sheet").addEventListener("touchstart",e=>sy=e.touches[0].clientY,{passive:true});
 sheet.querySelector(".sheet").addEventListener("touchend",e=>{if(e.changedTouches[0].clientY-sy>80&&sheet.querySelector(".sheet").scrollTop<=0)closeSheet()});
@@ -347,13 +359,13 @@ tabs.saved.onclick=()=>{
 addEventListener("keydown",e=>{
   if(e.key==="ArrowDown"||e.key==="j"){e.preventDefault();go(1)}
   if(e.key==="ArrowUp"||e.key==="k"){e.preventDefault();go(-1)}
-  if(e.key===" "){e.preventDefault();muted?setMuted(false):togglePause(slides[cur])}
+  if(e.key===" "){e.preventDefault();muted?setMuted(false):togglePause()}
   if(e.key==="m")setMuted(!muted);
   if(e.key==="l"){const s=slides[cur];act(s,"like",s.el.querySelector(".like"))}
   if(e.key==="Escape")closeSheet();
 });
 addEventListener("pagehide",()=>{judge(slides[cur])});
-document.addEventListener("visibilitychange",()=>{const s=slides[cur];if(!s?.ready)return;document.hidden?s.player.pauseVideo():(!s.el.classList.contains("paused")&&s.player.playVideo())});
+document.addEventListener("visibilitychange",()=>{if(!pReady)return;document.hidden?P.pauseVideo():play()});
 
 if(location.protocol==="file:"){const w=document.createElement("div");w.className="warn";w.textContent="YouTube won't play trailers from a file opened directly. Host this page (e.g. drag it onto app.netlify.com/drop) or run a local server, then open that link.";document.body.appendChild(w)}
 
