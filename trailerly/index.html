@@ -135,7 +135,7 @@ const nice=s=>LABEL[s]||s[0].toUpperCase()+s.slice(1);
 
 // ---------- persistent state ----------
 const store={get(k,d){try{return JSON.parse(localStorage.getItem("trailerly:"+k))??d}catch{return d}},set(k,v){try{localStorage.setItem("trailerly:"+k,JSON.stringify(v))}catch{}}};
-let muted=true;
+let muted=!store.get("sound",false), forced=false, loadAt=0; // muted = your choice; forced = browser blocked sound for this clip only
 let W=store.get("w",{}), liked=new Set(store.get("liked",[])), saved=store.get("saved",[]), hidden=new Set(store.get("hidden",[])), plays=store.get("plays",0);
 const recent=[]; const broken=new Set();
 const persist=()=>{store.set("w",W);store.set("liked",[...liked]);store.set("saved",saved);store.set("hidden",[...hidden]);store.set("plays",plays)};
@@ -216,7 +216,7 @@ function wire(s){
     const now=performance.now();
     if(now-lastTap<280){clearTimeout(tapTimer);burst(e.clientX,e.clientY);if(!liked.has(s.m.id))act(s,"like",el.querySelector(".like"));lastTap=0;return}
     lastTap=now;
-    if(muted){setMuted(false);return} // unmute right inside the gesture
+    if(muted||forced){setMuted(false);return} // unmute right inside the gesture
     tapTimer=setTimeout(togglePause,280);
   });
 }
@@ -256,12 +256,14 @@ window.onYouTubeIframeAPIReady=()=>{
       onStateChange:e=>{
         const s=slides[cur]; if(!s)return;
         if(e.data===1){
+          if(!muted&&!forced&&P.isMuted()){P.unMute();P.setVolume(100)} // YouTube re-mutes on each new video; undo it
           let vid=pId; try{vid=P.getVideoData().video_id}catch{}
           if(vid===pId){pl.classList.add("show");s.el.classList.add("playing");s.el.classList.remove("paused")}
         }
         if(e.data===0){s.finished=true;P.seekTo(0);P.playVideo()}
-        if(e.data===2&&!userPaused&&!document.hidden&&!sheet.classList.contains("open")){ // browser blocked sound → keep playing muted
-          if(!muted)setMuted(true); P.playVideo();
+        if(e.data===2&&!userPaused&&!document.hidden&&!sheet.classList.contains("open")&&performance.now()-loadAt>900){
+          // the phone blocked sound on this clip → play it muted, but keep trying sound on the next one
+          if(!muted&&!forced){forced=true;P.mute();hint()} P.playVideo();
         }
       },
       onError:()=>{broken.add(pId);toast("Trailer unavailable — skipping");setTimeout(()=>go(1),600)}
@@ -269,14 +271,14 @@ window.onYouTubeIframeAPIReady=()=>{
 };
 const tag=document.createElement("script");tag.src="https://www.youtube.com/iframe_api";document.head.appendChild(tag);
 function load(s){
-  pId=s.m.id; userPaused=false; pl.classList.remove("show");
+  pId=s.m.id; userPaused=false; pl.classList.remove("show"); forced=false; loadAt=performance.now(); hint();
   muted?P.mute():(P.unMute(),P.setVolume(100));
   P.loadVideoById({videoId:s.m.id,startSeconds:0});
   clearTimeout(kick);
   kick=setTimeout(()=>{ // safety net: if it hasn't started, force muted playback
     if(slides[cur]!==s||userPaused)return;
-    const st=P.getPlayerState(); if(st!==1&&st!==3){if(!muted)setMuted(true);P.mute();P.playVideo()}
-  },1800);
+    const st=P.getPlayerState(); if(st!==1&&st!==3){if(!muted){forced=true;hint()}P.mute();P.playVideo()}
+  },3000);
 }
 function play(){ if(pReady&&!userPaused)P.playVideo() }
 function togglePause(){
@@ -312,10 +314,11 @@ setInterval(()=>{const s=slides[cur];if(!pReady||!s)return;try{const p=P.getCurr
 
 // ---------- sound ----------
 const soundBtn=document.getElementById("sound"),muteHint=document.getElementById("mute");
-function setMuted(v){muted=v;soundBtn.innerHTML=v?I.off:I.on;muteHint.classList.toggle("hide",!v);if(pReady){v?P.mute():(P.unMute(),P.setVolume(100));if(!v&&P.getPlayerState()!==1&&!userPaused)P.playVideo()}}
-soundBtn.onclick=e=>{e.stopPropagation();setMuted(!muted)};
+function hint(){soundBtn.innerHTML=(muted||forced)?I.off:I.on;muteHint.classList.toggle("hide",!(muted||forced))}
+function setMuted(v){muted=v;forced=false;store.set("sound",!v);hint();if(pReady){v?P.mute():(P.unMute(),P.setVolume(100));if(!v&&P.getPlayerState()!==1&&!userPaused)P.playVideo()}}
+soundBtn.onclick=e=>{e.stopPropagation();setMuted(!(muted||forced)?true:false)};
 muteHint.onclick=()=>setMuted(false);
-setMuted(true);
+hint();
 
 // ---------- delight ----------
 function burst(x,y){
@@ -359,7 +362,7 @@ tabs.saved.onclick=()=>{
 addEventListener("keydown",e=>{
   if(e.key==="ArrowDown"||e.key==="j"){e.preventDefault();go(1)}
   if(e.key==="ArrowUp"||e.key==="k"){e.preventDefault();go(-1)}
-  if(e.key===" "){e.preventDefault();muted?setMuted(false):togglePause()}
+  if(e.key===" "){e.preventDefault();(muted||forced)?setMuted(false):togglePause()}
   if(e.key==="m")setMuted(!muted);
   if(e.key==="l"){const s=slides[cur];act(s,"like",s.el.querySelector(".like"))}
   if(e.key==="Escape")closeSheet();
